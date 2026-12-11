@@ -9,6 +9,8 @@ A self-hosted overview of where your money goes, for **Handelsbanken** and **Rev
   - Overlapping uploads are safe: duplicates are skipped.
   - Pending rows are replaced once they're booked.
 - **Transfers between your own accounts are hidden**, for example Handelsbanken `Revolut**3387*` → Revolut `Apple Pay deposit`. Savings and investments are tracked separately from spending.
+- **Split bills:** when a friend Swishes you back for something you paid, link the Swish to the purchase. Only your own share then counts as spending, and the Swish isn't counted as money in. Do it from any purchase (*Split the bill*) or match a whole month on the **Split bills** page, which suggests the likely purchase for each Swish.
+- **You choose what counts as income:** under **Categories**, each money-in category can count as income or not. Salary and other income do by default; Swish received doesn't. The overview shows your income, and any other money in separately.
 - **Swish and bank badges** on every transaction.
 - **Rules:** change a category once and tick *Always use this* to apply it to that merchant from now on.
 - **Months that follow your salary:** a month can start on the day your salary or CSN arrives instead of the 1st.
@@ -98,8 +100,15 @@ Everything else works without AI. Turn it off in Settings and the AI cards disap
 - **Pending rows** from an earlier upload are replaced by what the newer file says for that period. Categories you picked by hand carry over.
 - **Transfers:** money leaving one of your accounts and the same amount arriving in another within 4 days is paired and left out of the statistics, as long as both texts look like a transfer (`Revolut**`, `Apple Pay deposit`, `Överf` and so on). You can still see these under **Transactions → Transfers**.
 - **Money available** is the bank balance minus pending card payments, which the bank exports don't subtract.
+- **Split bills:** a link between a purchase and money you received uses as much of the Swish as the purchase still needs.
+  - Pay 300 kr for a friend and get 300 kr back: the purchase counts as 0 kr. Pay 600 kr, get 300 kr back: it counts as 300 kr.
+  - One purchase can be paid back by several friends, and one Swish can cover several purchases.
+  - The reduction counts in the month of the purchase, even if the Swish arrives the month after.
+  - A Swish is suggested for a purchase when it looks like the full amount or an even share (split 2–8 ways), from 3 days before to 30 days after it.
+  - Bank amounts never change: lists show the bank amount struck through next to what it counts as now, and the CSV export has both.
+- **Income:** money in counts as income if its category is marked *Counts as income*. Uncategorised money in counts until you sort it. Only income starts a month that follows your salary.
 - **Months:** under **Settings → When does your month start?** you pick the day your money usually arrives, e.g. the 25th.
-  - The month then starts on the day salary, CSN or other income (not Swish) actually arrives, within 10 days before to 6 days after that day.
+  - The month then starts on the day money that counts as income (salary, CSN…, not Swish) actually arrives, within 10 days before to 6 days after that day.
   - If nothing has arrived yet, it starts on that day, or the banking day before if it's a weekend or Swedish holiday.
   - A month is named after the month it starts in, so 22 Oct – 24 Nov is *October*.
 - **Undo:** every import can be undone from the import history.
@@ -150,6 +159,7 @@ cd server && TEST_DATABASE_URL=postgres://user:pass@localhost:5432/bankmanager_t
 | `server/src/import/` | File readers, bank parsers, Swish detection, merchant clean-up |
 | `server/src/categorize.ts` | Rule engine |
 | `server/src/transfers.ts` | Transfer matching |
+| `server/src/paybacks.ts` | Split bills: linking Swish to purchases, suggestions |
 | `server/src/period.ts` | Month boundaries (payday, banking days, income detection) |
 | `server/src/stats.ts` | Numbers for the overview |
 | `server/src/ai/` | Ollama client and AI features |

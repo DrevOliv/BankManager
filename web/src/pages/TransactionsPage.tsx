@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Search, Sparkles, X, ListX } from 'lucide-react';
 import { qs } from '../lib/api';
 import { dayLabel, kr } from '../lib/format';
@@ -67,7 +67,7 @@ export function TransactionsPage() {
       let g = out.at(-1);
       if (!g || g.date !== t.date) out.push((g = { date: t.date, items: [], spent: 0 }));
       g.items.push(t);
-      if (t.kind === 'expense') g.spent -= t.amount_sek;
+      if (t.kind === 'expense') g.spent -= t.net_sek; // after paybacks
     }
     return out;
   }, [data]);
@@ -165,6 +165,17 @@ export function TransactionsPage() {
       {kind === 'transfer' && (
         <p className="rounded-xl bg-surface-2 px-4 py-3 text-[13px] text-ink-2">
           These are movements between your own accounts (for example Handelsbanken → Revolut top-ups). They are left out of spending and income everywhere else.
+        </p>
+      )}
+
+      {kind === 'expense' && (
+        <p className="rounded-xl bg-surface-2 px-4 py-3 text-[13px] text-ink-2">
+          Paid for friends? Open a purchase and choose <b className="font-medium text-ink">Split the bill</b> to link the Swish they sent you. Only your
+          share then counts. To match all of a month's Swish payments in one go, use{' '}
+          <Link to={`/split${allTime ? '' : `?month=${month}`}`} className="font-medium text-accent-ink hover:underline">
+            Split bills
+          </Link>
+          .
         </p>
       )}
 

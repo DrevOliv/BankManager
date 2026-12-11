@@ -75,6 +75,7 @@ async function importAccount(
   const to = [dates.at(-1), period.end].filter(Boolean).sort().at(-1) ?? null;
   const newPendingKeys = new Set(rows.filter((r) => r.status === 'pending').map((r) => r.key));
   let removed: OldPending[] = [];
+  let removedLinks: { expense_id: number; incoming_id: number; amount_sek: number }[] = [];
   if (from && to) {
     const oldPending = await query<OldPending>(
       `SELECT id, date, amount, category_id, category_source, note, external_key FROM transactions
@@ -84,11 +85,19 @@ async function importAccount(
     );
     removed = oldPending.filter((p) => !newPendingKeys.has(p.external_key));
     if (removed.length) {
-      await c.query('DELETE FROM transactions WHERE id = ANY($1::bigint[])', [removed.map((p) => p.id)]);
+      const ids = removed.map((p) => p.id);
+      removedLinks = await query(
+        'SELECT expense_id, incoming_id, amount_sek FROM paybacks WHERE expense_id = ANY($1::bigint[]) OR incoming_id = ANY($1::bigint[])',
+        [ids],
+        c,
+      );
+      await c.query('DELETE FROM transactions WHERE id = ANY($1::bigint[])', [ids]);
     }
   }
-  // Hand-picked categories and notes on those rows carry over to the new version.
-  const carryable = removed.filter((p) => p.category_source === 'user' || p.note);
+  // Hand-picked categories, notes and paybacks on those rows carry over to the new version.
+  const linked = new Set(removedLinks.flatMap((l) => [l.expense_id, l.incoming_id]));
+  const carryable = removed.filter((p) => p.category_source === 'user' || p.note || linked.has(p.id));
+  const movedTo = new Map<number, number>(); // removed pending id → id of the row that replaced it
 
   let inserted = 0;
   const insertedIds: number[] = [];
@@ -113,6 +122,7 @@ async function importAccount(
     );
     if (i >= 0) {
       const [p] = carryable.splice(i, 1);
+      movedTo.set(p.id, res.id);
       const byHand = p.category_source === 'user';
       await c.query(
         `UPDATE transactions SET note = $2,
@@ -122,6 +132,18 @@ async function importAccount(
         [res.id, p.note, byHand, p.category_id],
       );
     }
+  }
+
+  // Re-link paybacks to the booked rows. A link whose other side is gone is dropped.
+  const removedIds = new Set(removed.map((p) => p.id));
+  for (const l of removedLinks) {
+    const expenseId = movedTo.get(l.expense_id) ?? l.expense_id;
+    const incomingId = movedTo.get(l.incoming_id) ?? l.incoming_id;
+    if (removedIds.has(expenseId) || removedIds.has(incomingId)) continue;
+    await c.query(
+      'INSERT INTO paybacks (expense_id, incoming_id, amount_sek) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [expenseId, incomingId, l.amount_sek],
+    );
   }
 
   if (account.balance) {

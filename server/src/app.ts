@@ -13,6 +13,7 @@ import { categoryRoutes } from './routes/categories.js';
 import { importRoutes } from './routes/imports.js';
 import { settingsRoutes } from './routes/settings.js';
 import { aiRoutes } from './routes/ai.js';
+import { paybackRoutes } from './routes/paybacks.js';
 
 export async function buildApp() {
   const app = Fastify({
@@ -47,6 +48,7 @@ export async function buildApp() {
   await app.register(importRoutes);
   await app.register(settingsRoutes);
   await app.register(aiRoutes);
+  await app.register(paybackRoutes);
 
   // Serve the built React app; unknown non-API paths fall back to index.html for client-side routing.
   if (existsSync(config.webDist)) {

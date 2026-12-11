@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, qs } from './api';
-import type { AiCategorizeResult, AiStatus, Category, Overview, Periods, Rule, Settings, TransactionList, User, Account, ImportRecord } from './types';
+import type { AiCategorizeResult, AiStatus, Category, Overview, PaybackDetails, PaybackMonth, Periods, Rule, Settings, TransactionList, User, Account, ImportRecord } from './types';
 
 export function useAuth() {
   return useQuery({
@@ -47,6 +47,36 @@ export function useTransactions(f: TxFilters) {
   });
 }
 
+/** Links and likely matches for one transaction, for the split dialog. */
+export function usePaybackDetails(id: number, enabled: boolean) {
+  return useQuery({ queryKey: ['paybacks', 'tx', id], queryFn: () => api.get<PaybackDetails>(`/api/transactions/${id}/paybacks`), enabled });
+}
+
+export function usePaybackMonth(month: string) {
+  return useQuery({
+    queryKey: ['paybacks', 'month', month],
+    queryFn: () => api.get<PaybackMonth>(`/api/paybacks?month=${month}`),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** Links a Swish (or other money in) to the purchase it pays back. */
+export function useLinkPayback() {
+  const invalidate = useInvalidateData();
+  return useMutation({
+    mutationFn: (body: { expenseId: number; incomingId: number }) => api.post<{ id: number; amount: number; share: number }>('/api/paybacks', body),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useUnlinkPayback() {
+  const invalidate = useInvalidateData();
+  return useMutation({
+    mutationFn: (id: number) => api.del(`/api/paybacks/${id}`),
+    onSuccess: () => invalidate(),
+  });
+}
+
 export function useRules() {
   return useQuery({ queryKey: ['rules'], queryFn: () => api.get<Rule[]>('/api/rules') });
 }
@@ -72,7 +102,7 @@ export function useInvalidateData() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['overview', 'transactions', 'categories', 'rules', 'accounts', 'imports', 'insights'].map((k) => qc.invalidateQueries({ queryKey: [k] })),
+      ['overview', 'transactions', 'categories', 'rules', 'accounts', 'imports', 'insights', 'paybacks', 'periods'].map((k) => qc.invalidateQueries({ queryKey: [k] })),
     );
 }
 

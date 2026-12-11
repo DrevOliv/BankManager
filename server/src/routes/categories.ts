@@ -10,7 +10,14 @@ const categorySchema = z.object({
   kind: z.enum(['expense', 'income', 'savings', 'transfer']),
   icon: z.string().trim().min(1).max(40).default('tag'),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#898781'),
+  // Money in only: false for money that isn't really income, like Swish from friends.
+  countsAsIncome: z.boolean().optional(),
 });
+
+// For edits, a field left out stays as it is (no defaults: they would reset the icon and colour).
+const categoryPatchSchema = categorySchema
+  .extend({ icon: z.string().trim().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/) })
+  .partial();
 
 const ruleSchema = z.object({
   pattern: z.string().trim().min(1).max(200),
@@ -39,7 +46,7 @@ async function reapplyAll() {
 export async function categoryRoutes(app: FastifyInstance) {
   app.get('/api/categories', async () =>
     query(
-      `SELECT c.id, c.name, c.kind, c.icon, c.color, c.sort_order, c.system_key,
+      `SELECT c.id, c.name, c.kind, c.icon, c.color, c.sort_order, c.system_key, c.counts_as_income,
               (SELECT count(*)::int FROM transactions t WHERE t.category_id = c.id) AS count,
               (SELECT count(*)::int FROM rules r WHERE r.category_id = c.id) AS rule_count
          FROM categories c
@@ -52,15 +59,15 @@ export async function categoryRoutes(app: FastifyInstance) {
     const exists = await one('SELECT 1 FROM categories WHERE lower(name) = lower($1)', [body.name]);
     if (exists) throw new UserError('A category with that name already exists.');
     return one(
-      `INSERT INTO categories (name, kind, icon, color, sort_order)
-       VALUES ($1, $2, $3, $4, (SELECT coalesce(max(sort_order), 0) + 10 FROM categories))
-       RETURNING id, name, kind, icon, color`,
-      [body.name, body.kind, body.icon, body.color],
+      `INSERT INTO categories (name, kind, icon, color, counts_as_income, sort_order)
+       VALUES ($1, $2, $3, $4, $5, (SELECT coalesce(max(sort_order), 0) + 10 FROM categories))
+       RETURNING id, name, kind, icon, color, counts_as_income`,
+      [body.name, body.kind, body.icon, body.color, body.countsAsIncome ?? true],
     );
   });
 
   app.patch<{ Params: { id: string } }>('/api/categories/:id', async (req) => {
-    const body = categorySchema.partial().parse(req.body);
+    const body = categoryPatchSchema.parse(req.body);
     const id = Number(req.params.id);
     const current = await one<{ system_key: string | null }>('SELECT system_key FROM categories WHERE id = $1', [id]);
     if (!current) throw new UserError('Category not found', 404);
@@ -73,9 +80,9 @@ export async function categoryRoutes(app: FastifyInstance) {
     }
     return one(
       `UPDATE categories SET name = coalesce($2, name), kind = coalesce($3, kind),
-              icon = coalesce($4, icon), color = coalesce($5, color)
-        WHERE id = $1 RETURNING id, name, kind, icon, color`,
-      [id, body.name ?? null, body.kind ?? null, body.icon ?? null, body.color ?? null],
+              icon = coalesce($4, icon), color = coalesce($5, color), counts_as_income = coalesce($6, counts_as_income)
+        WHERE id = $1 RETURNING id, name, kind, icon, color, counts_as_income`,
+      [id, body.name ?? null, body.kind ?? null, body.icon ?? null, body.color ?? null, body.countsAsIncome ?? null],
     );
   });
 

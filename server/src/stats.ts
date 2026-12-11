@@ -11,27 +11,46 @@ export interface CategoryAmount {
   amount: number;
   count: number;
   previous: number;
+  /** Money in only: whether this category counts as income. */
+  countsAsIncome?: boolean;
 }
 
-async function totals(from: string, to: string) {
-  const r = await one<{ spent: number; income: number; saved: number; count: number }>(
-    `SELECT coalesce(sum(-amount_sek) FILTER (WHERE kind = 'expense'), 0) AS spent,
-            coalesce(sum(amount_sek)  FILTER (WHERE kind = 'income'), 0)  AS income,
-            coalesce(sum(-amount_sek) FILTER (WHERE kind = 'savings'), 0) AS saved,
-            count(*) FILTER (WHERE kind = 'expense')::int                 AS count
+/**
+ * Totals for a date range. Amounts are after paybacks (net_sek): spending is only your own share,
+ * and a Swish used to pay something back counts as nothing.
+ *   income       money in from categories you count as income (salary, CSN…)
+ *   otherIncome  other money in, e.g. Swish from friends you haven't linked to a purchase
+ *   paidBack     how much of this range's purchases friends paid back
+ */
+export async function totals(from: string, to: string) {
+  const r = await one<{ spent: number; income: number; other_income: number; saved: number; paid_back: number; count: number }>(
+    `SELECT coalesce(sum(-net_sek) FILTER (WHERE kind = 'expense'), 0)                              AS spent,
+            coalesce(sum(net_sek)  FILTER (WHERE kind = 'income' AND counts_as_income), 0)          AS income,
+            coalesce(sum(net_sek)  FILTER (WHERE kind = 'income' AND NOT counts_as_income), 0)      AS other_income,
+            coalesce(sum(-net_sek) FILTER (WHERE kind = 'savings'), 0)                              AS saved,
+            coalesce(sum(net_sek - amount_sek) FILTER (WHERE kind = 'expense' AND amount_sek < 0), 0) AS paid_back,
+            count(*) FILTER (WHERE kind = 'expense' AND net_sek <> 0)::int                          AS count
        FROM tx_view WHERE date >= $1 AND date < $2`,
     [from, to],
   );
-  return { spent: round2(r!.spent), income: round2(r!.income), saved: round2(r!.saved), count: r!.count };
+  return {
+    spent: round2(r!.spent),
+    income: round2(r!.income),
+    otherIncome: round2(r!.other_income),
+    saved: round2(r!.saved),
+    paidBack: round2(r!.paid_back),
+    count: r!.count,
+  };
 }
 
 async function byCategory(kind: 'expense' | 'income', from: string, to: string, prevFrom: string, prevTo: string): Promise<CategoryAmount[]> {
   const sign = kind === 'expense' ? -1 : 1;
-  const rows = await query<{ id: number | null; name: string | null; icon: string | null; color: string | null; amount: number; count: number; previous: number }>(
+  const rows = await query<{ id: number | null; name: string | null; icon: string | null; color: string | null; amount: number; count: number; previous: number; counts_as_income: boolean }>(
     `SELECT category_id AS id, category_name AS name, category_icon AS icon, category_color AS color,
-            coalesce(sum($1 * amount_sek) FILTER (WHERE date >= $3 AND date < $4), 0) AS amount,
-            count(*) FILTER (WHERE date >= $3 AND date < $4)::int AS count,
-            coalesce(sum($1 * amount_sek) FILTER (WHERE date >= $5 AND date < $6), 0) AS previous
+            coalesce(sum($1 * net_sek) FILTER (WHERE date >= $3 AND date < $4), 0) AS amount,
+            count(*) FILTER (WHERE date >= $3 AND date < $4 AND net_sek <> 0)::int AS count,
+            coalesce(sum($1 * net_sek) FILTER (WHERE date >= $5 AND date < $6), 0) AS previous,
+            bool_and(counts_as_income) AS counts_as_income
        FROM tx_view
       WHERE kind = $2 AND ((date >= $3 AND date < $4) OR (date >= $5 AND date < $6))
       GROUP BY 1, 2, 3, 4`,
@@ -47,8 +66,10 @@ async function byCategory(kind: 'expense' | 'income', from: string, to: string, 
       amount: round2(r.amount),
       count: r.count,
       previous: round2(r.previous),
+      ...(kind === 'income' ? { countsAsIncome: r.counts_as_income } : {}),
     }))
-    .sort((a, b) => b.amount - a.amount);
+    // Real income first, then other money in; biggest first within each.
+    .sort((a, b) => Number(b.countsAsIncome ?? 0) - Number(a.countsAsIncome ?? 0) || b.amount - a.amount);
 }
 
 export async function balances() {
@@ -92,9 +113,9 @@ export async function balances() {
 export async function periodTotals(periods: Period[]) {
   const rows = await query<{ key: string; spent: number; income: number; saved: number }>(
     `SELECT p.key,
-            coalesce(sum(-t.amount_sek) FILTER (WHERE t.kind = 'expense'), 0) AS spent,
-            coalesce(sum(t.amount_sek)  FILTER (WHERE t.kind = 'income'), 0)  AS income,
-            coalesce(sum(-t.amount_sek) FILTER (WHERE t.kind = 'savings'), 0) AS saved
+            coalesce(sum(-t.net_sek) FILTER (WHERE t.kind = 'expense'), 0)                       AS spent,
+            coalesce(sum(t.net_sek)  FILTER (WHERE t.kind = 'income' AND t.counts_as_income), 0) AS income,
+            coalesce(sum(-t.net_sek) FILTER (WHERE t.kind = 'savings'), 0)                       AS saved
        FROM unnest($1::text[], $2::date[], $3::date[]) AS p(key, s, e)
        LEFT JOIN tx_view t ON t.date >= p.s AND t.date < p.e
       GROUP BY p.key`,
@@ -134,7 +155,7 @@ export async function overview(month?: string) {
 
   // Cumulative spending per day of the period, this one vs the previous one.
   const daily = await query<{ date: string; spent: number }>(
-    `SELECT date, sum(-amount_sek) AS spent FROM tx_view
+    `SELECT date, sum(-net_sek) AS spent FROM tx_view
       WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY date`,
     [prevFrom, to],
   );
@@ -169,11 +190,11 @@ export async function overview(month?: string) {
   monthly = firstWithData < 0 ? monthly.slice(-1) : monthly.slice(Math.min(firstWithData, 11));
 
   const merchants = await query<{ merchant: string; amount: number; count: number; icon: string | null; category: string | null }>(
-    `SELECT merchant, sum(-amount_sek) AS amount, count(*)::int AS count,
+    `SELECT merchant, sum(-net_sek) AS amount, count(*) FILTER (WHERE net_sek <> 0)::int AS count,
             (array_agg(category_icon ORDER BY date DESC))[1] AS icon,
             (array_agg(category_name ORDER BY date DESC))[1] AS category
        FROM tx_view WHERE kind = 'expense' AND date >= $1 AND date < $2
-      GROUP BY merchant HAVING sum(-amount_sek) > 0 ORDER BY amount DESC LIMIT 8`,
+      GROUP BY merchant HAVING sum(-net_sek) > 0 ORDER BY amount DESC LIMIT 8`,
     [from, to],
   );
 

@@ -12,6 +12,7 @@ import { ImportPage } from './pages/ImportPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AssistantPage } from './pages/AssistantPage';
+import { SplitPage } from './pages/SplitPage';
 
 export default function App() {
   const qc = useQueryClient();
@@ -51,6 +52,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
+        <Route path="/split" element={<SplitPage />} />
         <Route path="/assistant" element={<AssistantPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/categories" element={<CategoriesPage />} />

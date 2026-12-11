@@ -56,7 +56,14 @@ const SELECT = `
   SELECT t.id, t.date, t.booked_date, t.occurred_at, t.description, t.merchant, t.amount, t.currency, t.amount_sek,
          t.status, t.channel, t.raw_type, t.note, t.category_id, t.category_name, t.category_icon, t.category_color,
          t.category_source, t.kind, t.bank, t.account_id, t.account_name, t.transfer_peer_id,
-         p.bank AS peer_bank, p.account_name AS peer_account_name, p.merchant AS peer_merchant
+         t.net_sek, t.counts_as_income,
+         p.bank AS peer_bank, p.account_name AS peer_account_name, p.merchant AS peer_merchant,
+         -- Paybacks on this row, each with the transaction on the other side.
+         (SELECT coalesce(json_agg(json_build_object('id', pb.id, 'amount', pb.amount_sek, 'transactionId', o.id,
+                                                     'merchant', o.merchant, 'date', o.date) ORDER BY o.date, o.id), '[]')
+            FROM paybacks pb
+            JOIN transactions o ON o.id = CASE WHEN pb.expense_id = t.id THEN pb.incoming_id ELSE pb.expense_id END
+           WHERE pb.expense_id = t.id OR pb.incoming_id = t.id) AS paybacks
     FROM tx_view t
     LEFT JOIN tx_view p ON p.id = t.transfer_peer_id`;
 
@@ -66,10 +73,11 @@ export async function transactionRoutes(app: FastifyInstance) {
     const { sql, params } = await buildWhere(f);
     const [items, summary] = await Promise.all([
       query(`${SELECT} WHERE ${sql} ORDER BY t.date DESC, t.occurred_at DESC NULLS LAST, t.id DESC LIMIT ${f.limit} OFFSET ${f.offset}`, params),
+      // Totals are after paybacks, like everywhere else.
       one<{ total: number; spent: number; income: number }>(
         `SELECT count(*)::int AS total,
-                coalesce(sum(-amount_sek) FILTER (WHERE kind = 'expense'), 0) AS spent,
-                coalesce(sum(amount_sek) FILTER (WHERE kind = 'income'), 0) AS income
+                coalesce(sum(-net_sek) FILTER (WHERE kind = 'expense'), 0) AS spent,
+                coalesce(sum(net_sek) FILTER (WHERE kind = 'income'), 0) AS income
            FROM tx_view t WHERE ${sql}`,
         params,
       ),
@@ -87,9 +95,9 @@ export async function transactionRoutes(app: FastifyInstance) {
       const safe = /^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
       return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
     };
-    const header = ['date', 'bank', 'account', 'merchant', 'description', 'amount', 'currency', 'category', 'kind', 'status', 'note'];
+    const header = ['date', 'bank', 'account', 'merchant', 'description', 'amount', 'currency', 'after_paybacks_sek', 'category', 'kind', 'status', 'note'];
     const lines = rows.map((r) =>
-      [r.date, r.bank, r.account_name, r.merchant, r.description, r.amount, r.currency, r.category_name, r.kind, r.status, r.note].map(esc).join(','),
+      [r.date, r.bank, r.account_name, r.merchant, r.description, r.amount, r.currency, r.net_sek, r.category_name, r.kind, r.status, r.note].map(esc).join(','),
     );
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', 'attachment; filename="transactions.csv"');

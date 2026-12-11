@@ -5,11 +5,11 @@ import { api } from '../lib/api';
 import { useCategories, useInvalidateData, useRules } from '../lib/queries';
 import type { Category, Kind, Rule } from '../lib/types';
 import { CategoryIcon, ICON_CHOICES } from '../components/CategoryIcon';
-import { Button, Card, CardHeader, Field, Input, Modal, Segmented, Select, cx, useToast } from '../components/ui';
+import { Button, Card, CardHeader, Field, Input, Modal, Segmented, Select, Toggle, cx, useToast } from '../components/ui';
 
 const KINDS: { value: Kind; label: string; help: string }[] = [
   { value: 'expense', label: 'Spending', help: 'Counts as money spent' },
-  { value: 'income', label: 'Income', help: 'Counts as money in' },
+  { value: 'income', label: 'Money in', help: 'You choose which of it counts as income' },
   { value: 'savings', label: 'Savings', help: 'Money put aside, not spending' },
   { value: 'transfer', label: 'Transfer', help: 'Ignored in all statistics' },
 ];
@@ -48,6 +48,7 @@ export function CategoriesPage() {
                   <button className="min-w-0 flex-1 text-left" onClick={() => navigate(`/transactions?month=all&category=${c.id}`)}>
                     <p className="truncate text-[14px] font-medium">{c.name}</p>
                     <p className="text-[12px] text-muted">
+                      {c.kind === 'income' && (c.counts_as_income ? 'Income · ' : 'Not income · ')}
                       {c.count} transaction{c.count === 1 ? '' : 's'} · {c.rule_count} rule{c.rule_count === 1 ? '' : 's'}
                     </p>
                   </button>
@@ -77,6 +78,7 @@ function CategoryEditor({ category, onClose }: { category: Category | 'new' | nu
   const [kind, setKind] = useState<Kind>(c?.kind ?? 'expense');
   const [icon, setIcon] = useState(c?.icon ?? 'tag');
   const [color, setColor] = useState(c?.color ?? COLORS[0]);
+  const [countsAsIncome, setCountsAsIncome] = useState(c?.counts_as_income ?? true);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -84,8 +86,8 @@ function CategoryEditor({ category, onClose }: { category: Category | 'new' | nu
     e.preventDefault();
     setBusy(true);
     try {
-      if (isNew) await api.post('/api/categories', { name, kind, icon, color });
-      else await api.patch(`/api/categories/${c!.id}`, { name, kind, icon, color });
+      if (isNew) await api.post('/api/categories', { name, kind, icon, color, countsAsIncome });
+      else await api.patch(`/api/categories/${c!.id}`, { name, kind, icon, color, countsAsIncome });
       await invalidate();
       toast(isNew ? 'Category created' : 'Category saved');
       onClose();
@@ -125,6 +127,15 @@ function CategoryEditor({ category, onClose }: { category: Category | 'new' | nu
             ))}
           </Select>
         </Field>
+        {kind === 'income' && (
+          <label className="flex items-start gap-3 rounded-xl bg-surface-2 p-3 text-[13px] text-ink-2">
+            <Toggle checked={countsAsIncome} onChange={setCountsAsIncome} label="Counts as income" />
+            <span>
+              <b className="font-medium text-ink">Counts as income.</b> Turn off for money that isn't really yours to spend, like Swish from friends paying
+              you back. It's then left out of your income, and can be linked to the purchase it paid for.
+            </span>
+          </label>
+        )}
         <div>
           <span className="mb-1.5 block text-[13px] font-medium text-ink-2">Icon</span>
           <div className="grid grid-cols-8 gap-1.5 sm:grid-cols-10">

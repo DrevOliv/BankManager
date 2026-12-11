@@ -182,9 +182,23 @@ function KpiRow({ data }: { data: Overview }) {
         ) : (
           <span className="text-[12px] text-muted">{t.count} purchases</span>
         )}
+        {t.paidBack > 0 && (
+          <Link to={`/split?month=${data.month}`} className="mt-0.5 block text-[12px] text-muted hover:text-ink hover:underline">
+            Your share · {kr(t.paidBack)} paid back by friends
+          </Link>
+        )}
       </StatTile>
-      <StatTile label="Money in" value={kr(t.income)}>
-        {data.hasPreviousMonth ? <Delta current={t.income} previous={prev.income} upIsGood label={prevLabel} /> : <span className="text-[12px] text-muted">Salary, Swish and other income</span>}
+      <StatTile label="Income" value={kr(t.income)}>
+        {data.hasPreviousMonth ? <Delta current={t.income} previous={prev.income} upIsGood label={prevLabel} /> : <span className="text-[12px] text-muted">Salary and other income</span>}
+        {t.otherIncome > 0 && (
+          <Link
+            to={`/split?month=${data.month}`}
+            className="mt-0.5 block text-[12px] text-muted hover:text-ink hover:underline"
+            title="Money in you don't count as income, such as Swish from friends that isn't linked to a purchase"
+          >
+            + {kr(t.otherIncome)} other money in
+          </Link>
+        )}
       </StatTile>
       <StatTile label="Saved & invested" value={kr(t.saved)}>
         <span className="text-[12px] text-muted">Robo, stocks, savings</span>
@@ -262,6 +276,10 @@ function CategoryBreakdown({ data }: { data: Overview }) {
   const [showAll, setShowAll] = useState(false);
   const rows = (view === 'expense' ? data.categories : data.income).filter((c) => c.amount !== 0);
   const total = rows.reduce((s, c) => s + Math.max(0, c.amount), 0);
+  const subtitle =
+    view === 'expense'
+      ? `${rangeLabel(data.period.start, data.period.end)} · ${kr(total)} in ${rows.length} categor${rows.length === 1 ? 'y' : 'ies'}`
+      : `${rangeLabel(data.period.start, data.period.end)} · ${kr(data.totals.income)} income${data.totals.otherIncome > 0 ? ` + ${kr(data.totals.otherIncome)} other money in` : ''}`;
   const max = Math.max(...rows.map((c) => c.amount), 1);
   const visible = showAll ? rows : rows.slice(0, 8);
 
@@ -271,7 +289,7 @@ function CategoryBreakdown({ data }: { data: Overview }) {
     <Card>
       <CardHeader
         title={view === 'expense' ? 'Where your money went' : 'Where your money came from'}
-        subtitle={`${rangeLabel(data.period.start, data.period.end)} · ${kr(total)} in ${rows.length} categor${rows.length === 1 ? 'y' : 'ies'}`}
+        subtitle={subtitle}
         action={
           <Segmented
             value={view}
@@ -290,6 +308,7 @@ function CategoryBreakdown({ data }: { data: Overview }) {
           {visible.map((c) => {
             const share = total > 0 ? (Math.max(0, c.amount) / total) * 100 : 0;
             const diff = c.amount - c.previous;
+            const notIncome = view === 'income' && c.countsAsIncome === false;
             return (
               <button key={c.id ?? 'none'} onClick={() => open(c)} className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-hover">
                 <CategoryIcon icon={c.icon} color={c.color} size={36} />
@@ -299,11 +318,11 @@ function CategoryBreakdown({ data }: { data: Overview }) {
                     <span className="tabular shrink-0 text-[14px] font-semibold">{kr(c.amount)}</span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full rounded-full bg-surface-2">
-                    <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(1.5, (Math.max(0, c.amount) / max) * 100)}%` }} />
+                    <div className={cx('h-full rounded-full', notIncome ? 'bg-line-strong' : 'bg-accent')} style={{ width: `${Math.max(1.5, (Math.max(0, c.amount) / max) * 100)}%` }} />
                   </div>
                   <div className="mt-1 flex justify-between gap-3 text-[12px] text-muted">
                     <span>
-                      {c.count} {c.count === 1 ? 'transaction' : 'transactions'} · {Math.round(share)}%
+                      {c.count} {c.count === 1 ? 'transaction' : 'transactions'} · {notIncome ? 'not counted as income' : `${Math.round(share)}%`}
                     </span>
                     {data.hasPreviousMonth && Math.abs(diff) >= 1 && (
                       <span className="tabular">
@@ -320,6 +339,15 @@ function CategoryBreakdown({ data }: { data: Overview }) {
             <button onClick={() => setShowAll((s) => !s)} className="mx-3 mt-1 text-[13px] font-medium text-accent-ink hover:underline">
               {showAll ? 'Show fewer' : `Show all ${rows.length} categories`}
             </button>
+          )}
+          {view === 'income' && (
+            <p className="mx-3 mt-2 text-[12px] text-muted">
+              You choose what counts as income under{' '}
+              <Link to="/categories" className="font-medium text-accent-ink hover:underline">
+                Categories
+              </Link>
+              . Swish from friends doesn't count, and once linked to a purchase it lowers what that purchase cost you instead.
+            </p>
           )}
         </div>
       )}

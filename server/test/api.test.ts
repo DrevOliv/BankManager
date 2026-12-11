@@ -148,3 +148,92 @@ test('full flow: setup, import, dedupe, transfers, stats', { skip: !url && 'TEST
   assert.equal(re[0].inserted, 62);
   assert.equal(re[0].transfersMatched, 9);
 });
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+test("paybacks: a friend's Swish lowers the purchase it pays for", { skip: !url && 'TEST_DATABASE_URL not set' }, async () => {
+  const month = '2026-10';
+  const overview = async () => (await api('GET', `/api/stats/overview?month=${month}`)).json;
+  const rows = async () => (await api('GET', `/api/transactions?month=${month}&limit=1000`)).json.items;
+  const before = (await overview()).totals;
+  assert.equal(before.paidBack, 0);
+
+  // Swish received is money in, but not income.
+  let list = await rows();
+  const swishIn = list.filter((t: any) => t.channel === 'swish' && t.amount > 0);
+  assert.ok(swishIn.length > 0);
+  assert.ok(swishIn.every((t: any) => t.category_name === 'Swish received' && !t.counts_as_income && t.net_sek === t.amount_sek));
+  const o0 = await overview();
+  assert.deepEqual(o0.income.filter((c: any) => c.countsAsIncome === false).map((c: any) => c.name), ['Swish received']);
+  assert.equal(before.otherIncome, round2(swishIn.reduce((s: number, t: any) => s + t.amount_sek, 0)));
+
+  // The purchase closest before the Swish that costs more than it: a split bill.
+  const incoming = swishIn[0];
+  const expense = list
+    .filter((t: any) => t.kind === 'expense' && t.amount < 0 && t.currency === 'SEK' && -t.amount_sek > incoming.amount_sek && t.date <= incoming.date)
+    .sort((a: any, b: any) => b.date.localeCompare(a.date))[0];
+  assert.ok(expense, 'no purchase before the Swish');
+
+  // Each side offers the other as a candidate.
+  let r = await api('GET', `/api/transactions/${expense.id}/paybacks`);
+  assert.equal(r.json.transaction.side, 'expense');
+  assert.ok(r.json.candidates.some((c: any) => c.id === incoming.id));
+  assert.ok(r.json.candidates.every((c: any) => c.amount > 0 && !c.counts_as_income));
+  r = await api('GET', `/api/transactions/${incoming.id}/paybacks`);
+  assert.equal(r.json.transaction.side, 'incoming');
+  assert.ok(r.json.candidates.some((c: any) => c.id === expense.id));
+
+  r = await api('POST', '/api/paybacks', { expenseId: expense.id, incomingId: incoming.id });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const share = round2(-expense.amount_sek - incoming.amount_sek);
+  assert.equal(r.json.amount, incoming.amount_sek);
+  assert.equal(r.json.share, share);
+
+  // Linking twice, with the sides swapped, or reusing a used-up Swish is refused.
+  assert.equal((await api('POST', '/api/paybacks', { expenseId: expense.id, incomingId: incoming.id })).status, 400);
+  assert.equal((await api('POST', '/api/paybacks', { expenseId: incoming.id, incomingId: expense.id })).status, 400);
+  const other = list.find((t: any) => t.kind === 'expense' && t.amount < 0 && t.id !== expense.id);
+  assert.equal((await api('POST', '/api/paybacks', { expenseId: other.id, incomingId: incoming.id })).status, 400);
+
+  // Spending only counts your share; the Swish is no longer money in; income is untouched.
+  let o = await overview();
+  assert.equal(o.totals.spent, round2(before.spent - incoming.amount_sek));
+  assert.equal(o.totals.paidBack, incoming.amount_sek);
+  assert.equal(o.totals.otherIncome, round2(before.otherIncome - incoming.amount_sek));
+  assert.equal(o.totals.income, before.income);
+
+  // Both rows show the link and what they count as now.
+  list = await rows();
+  const e2 = list.find((t: any) => t.id === expense.id);
+  const i2 = list.find((t: any) => t.id === incoming.id);
+  assert.equal(e2.net_sek, -share);
+  assert.equal(i2.net_sek, 0);
+  assert.equal(e2.paybacks[0].transactionId, incoming.id);
+  assert.equal(i2.paybacks[0].transactionId, expense.id);
+
+  // The Split bills page lists the split and no longer lists the Swish as open.
+  r = await api('GET', `/api/paybacks?month=${month}`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const split = r.json.splits.find((s: any) => s.expense.id === expense.id);
+  assert.equal(split.share, share);
+  assert.equal(split.paybacks[0].incoming.id, incoming.id);
+  assert.ok(!r.json.open.some((x: any) => x.id === incoming.id));
+  assert.equal(r.json.paidBack, incoming.amount_sek);
+
+  // Unlinking restores every number.
+  r = await api('DELETE', `/api/paybacks/${split.paybacks[0].id}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual((await overview()).totals, before);
+
+  // Choosing to count Swish received as income moves it into income (and back).
+  const swishCat = (await api('GET', '/api/categories')).json.find((c: any) => c.system_key === 'swish_in');
+  assert.equal(swishCat.counts_as_income, false);
+  r = await api('PATCH', `/api/categories/${swishCat.id}`, { countsAsIncome: true });
+  assert.equal(r.json.counts_as_income, true);
+  assert.equal(r.json.icon, swishCat.icon, 'a partial edit keeps the icon');
+  o = await overview();
+  assert.equal(o.totals.income, round2(before.income + before.otherIncome));
+  assert.equal(o.totals.otherIncome, 0);
+  await api('PATCH', `/api/categories/${swishCat.id}`, { countsAsIncome: false });
+  assert.deepEqual((await overview()).totals, before);
+});

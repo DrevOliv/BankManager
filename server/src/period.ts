@@ -16,7 +16,7 @@ export interface PeriodConfig {
   startDay: number; // 1–28
   adjustToBankingDay: boolean; // start earlier when the day is a weekend/holiday, like Swedish salaries
   followIncome: boolean; // start on the day income actually arrived near the start day
-  incomeDays?: Map<string, IncomeDay>; // date → income that day (salary, CSN…, not Swish)
+  incomeDays?: Map<string, IncomeDay>; // date → income that day (categories you count as income, e.g. salary, CSN)
 }
 
 export interface Period {
@@ -142,10 +142,11 @@ export async function periodConfig(): Promise<PeriodConfig> {
   const startDay = Math.min(28, Math.max(1, Math.round(Number(s.monthStartDay) || 1)));
   const cfg: PeriodConfig = { startDay, adjustToBankingDay: s.adjustToBankingDay !== false, followIncome: s.followIncome !== false };
   if (startDay > 1 && cfg.followIncome) {
+    // Only money in that you count as income starts a month (not Swish from friends).
     const rows = await query<{ date: string; amount: number; sources: string }>(
-      `SELECT t.date, sum(t.amount_sek) AS amount, string_agg(DISTINCT t.merchant, ' + ') AS sources
-         FROM tx_view t LEFT JOIN categories c ON c.id = t.category_id
-        WHERE t.kind = 'income' AND t.amount > 0 AND coalesce(c.system_key, '') <> 'swish_in'
+      `SELECT t.date, sum(t.net_sek) AS amount, string_agg(DISTINCT t.merchant, ' + ') AS sources
+         FROM tx_view t
+        WHERE t.counts_as_income AND t.amount > 0
         GROUP BY t.date`,
     );
     cfg.incomeDays = new Map(rows.map((r) => [r.date, { amount: r.amount, sources: r.sources }]));

@@ -75,8 +75,9 @@ function MonthStartCard({ settings }: { settings: Settings }) {
             <label className="flex items-start gap-3 text-[13px] text-ink-2">
               <Toggle checked={settings.followIncome} onChange={(v) => save({ followIncome: v })} label="Start when income arrives" />
               <span>
-                <b className="font-medium text-ink">Start the month on the day the money arrives.</b> Looks for salary, CSN or other income (not Swish)
-                from 10 days before to 6 days after the {ordinal(settings.monthStartDay)}.
+                <b className="font-medium text-ink">Start the month on the day the money arrives.</b> Looks for money in that counts as income (salary, CSN…, not
+                Swish from friends) from 10 days before to 6 days after the {ordinal(settings.monthStartDay)}. You choose what counts as income under
+                Categories.
               </span>
             </label>
             <label className="flex items-start gap-3 text-[13px] text-ink-2">

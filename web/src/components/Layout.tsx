@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, List, LogOut, Monitor, Moon, Settings, Sparkles, Sun, Tags, Upload } from 'lucide-react';
+import { LayoutDashboard, List, LogOut, Monitor, Moon, Settings, Sparkles, Split, Sun, Tags, Upload } from 'lucide-react';
 import { api } from '../lib/api';
 import { useThemePref, type ThemePref } from '../lib/theme';
 import type { User } from '../lib/types';
@@ -10,9 +10,10 @@ import { cx } from './ui';
 const NAV: { to: string; label: string; icon: typeof List; short?: string }[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: List, short: 'Activity' },
+  { to: '/split', label: 'Split bills', icon: Split, short: 'Split' },
   { to: '/assistant', label: 'Assistant', icon: Sparkles },
   { to: '/import', label: 'Import', icon: Upload },
-  { to: '/categories', label: 'Categories', icon: Tags },
+  { to: '/categories', label: 'Categories', icon: Tags, short: 'Tags' },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -59,9 +60,9 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
     qc.setQueryData(['auth'], { setupRequired: false, user: null });
   };
   const keepMonth = (to: string) => {
-    // Carry the selected month between Overview and Transactions.
+    // Carry the selected month between the pages that show one.
     const month = new URLSearchParams(location.search).get('month');
-    return month && (to === '/' || to === '/transactions' || to === '/assistant') ? `${to}?month=${month}` : to;
+    return month && (to === '/' || to === '/transactions' || to === '/split' || to === '/assistant') ? `${to}?month=${month}` : to;
   };
 
   return (
@@ -116,7 +117,7 @@ export function Layout({ user, children }: { user: User; children: ReactNode }) 
       <main className="mx-auto max-w-6xl px-4 pt-5 pb-28 sm:px-6 md:pt-8 md:pb-12">{children}</main>
 
       {/* Mobile tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {NAV.map((n) => (
           <NavLink
             key={n.to}

@@ -135,10 +135,10 @@ const shortDate = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('
 /** Merchants paid at least twice, roughly a month apart, with about the same amount. */
 export async function recurringPayments(before: string) {
   const rows = await query<{ merchant: string; dates: string[]; amounts: number[]; category: string | null }>(
-    `SELECT merchant, array_agg(date ORDER BY date) AS dates, array_agg(-amount_sek ORDER BY date) AS amounts,
+    `SELECT merchant, array_agg(date ORDER BY date) AS dates, array_agg(-net_sek ORDER BY date) AS amounts,
             (array_agg(category_name ORDER BY date DESC))[1] AS category
        FROM tx_view
-      WHERE kind IN ('expense', 'savings') AND amount < 0 AND date >= $1::date - 120 AND date < $1
+      WHERE kind IN ('expense', 'savings') AND net_sek < 0 AND date >= $1::date - 120 AND date < $1
       GROUP BY merchant HAVING count(*) >= 2`,
     [before],
   );
@@ -179,7 +179,9 @@ export async function monthFacts(month?: string): Promise<{ key: string; facts: 
       (o.hasPreviousMonth ? `All of last month (${monthLabel(o.previousMonth)}): ${kr(o.previousTotals.spent)}.` : 'There is no data for last month.'),
   );
   if (o.projectedSpent) lines.push(`Projected spending for the whole month at the current pace: ${kr(o.projectedSpent)}.`);
-  lines.push(`Money in: ${kr(o.totals.income)}. Saved/invested: ${kr(o.totals.saved)}.`);
+  lines.push(`Income: ${kr(o.totals.income)}. Saved/invested: ${kr(o.totals.saved)}.`);
+  if (o.totals.paidBack) lines.push(`Friends paid back ${kr(o.totals.paidBack)} of purchases; the spending numbers already have that subtracted.`);
+  if (o.totals.otherIncome) lines.push(`Other money in, not counted as income (e.g. Swish from friends): ${kr(o.totals.otherIncome)}.`);
   if (o.budget) {
     lines.push(
       `Monthly budget: ${kr(o.budget.amount)}; ${o.budget.left >= 0 ? `${kr(o.budget.left)} left` : `over budget by ${kr(-o.budget.left)}`}` +
@@ -189,8 +191,8 @@ export async function monthFacts(month?: string): Promise<{ key: string; facts: 
 
   // Category totals with the places behind them.
   const byPlace = await query<{ category: string | null; merchant: string; amount: number; n: number }>(
-    `SELECT category_name AS category, merchant, sum(-amount_sek) AS amount, count(*)::int AS n FROM tx_view
-      WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY 1, 2 ORDER BY amount DESC`,
+    `SELECT category_name AS category, merchant, sum(-net_sek) AS amount, count(*) FILTER (WHERE net_sek <> 0)::int AS n FROM tx_view
+      WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY 1, 2 HAVING sum(-net_sek) > 0 ORDER BY amount DESC`,
     [from, to],
   );
   lines.push('Spending by category, with the places:');
@@ -199,17 +201,19 @@ export async function monthFacts(month?: string): Promise<{ key: string; facts: 
     const change = o.hasPreviousMonth ? `, last month ${kr(c.previous)} (${pct(c.amount, c.previous)})` : '';
     lines.push(`- ${c.name}: ${kr(c.amount)}${change}. ` + places.map((p) => `${p.merchant} ${kr(p.amount)} (${p.n}×)`).join(', '));
   }
-  if (o.income.length) lines.push('Money in by category: ' + o.income.map((c) => `${c.name} ${kr(c.amount)} (${c.count}×)`).join(', ') + '.');
+  if (o.income.length) {
+    lines.push('Money in by category: ' + o.income.map((c) => `${c.name} ${kr(c.amount)} (${c.count}×${c.countsAsIncome ? '' : ', not income'})`).join(', ') + '.');
+  }
 
   const big = await query<{ merchant: string; amount: number; date: string }>(
-    `SELECT merchant, -amount_sek AS amount, date FROM tx_view
-      WHERE kind = 'expense' AND date >= $1 AND date < $2 ORDER BY amount_sek ASC LIMIT 3`,
+    `SELECT merchant, -net_sek AS amount, date FROM tx_view
+      WHERE kind = 'expense' AND date >= $1 AND date < $2 AND net_sek < 0 ORDER BY net_sek ASC LIMIT 3`,
     [from, to],
   );
   if (big.length) lines.push('Largest single purchases: ' + big.map((b) => `${b.merchant} ${kr(b.amount)} on ${shortDate(b.date)}`).join(', ') + '.');
 
   const weekdays = await query<{ dow: number; amount: number }>(
-    `SELECT extract(isodow FROM date)::int AS dow, sum(-amount_sek) AS amount FROM tx_view
+    `SELECT extract(isodow FROM date)::int AS dow, sum(-net_sek) AS amount FROM tx_view
       WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY 1 ORDER BY 2 DESC`,
     [from, to],
   );
@@ -269,22 +273,22 @@ export async function askMessages(question: string, month: string | undefined, h
   const periods = Array.from({ length: 6 }, (_, i) => periodRange(addMonths(key, i - 5), cfg));
   const to = periods.at(-1)!.end;
   const trend = await query<{ key: string; name: string; amount: number }>(
-    `SELECT p.key, coalesce(t.category_name, 'Uncategorized') AS name, sum(-t.amount_sek) AS amount
+    `SELECT p.key, coalesce(t.category_name, 'Uncategorized') AS name, sum(-t.net_sek) AS amount
        FROM unnest($1::text[], $2::date[], $3::date[]) AS p(key, s, e)
        JOIN tx_view t ON t.date >= p.s AND t.date < p.e AND t.kind = 'expense'
-      GROUP BY 1, 2 ORDER BY 1, 3 DESC`,
+      GROUP BY 1, 2 HAVING sum(-t.net_sek) <> 0 ORDER BY 1, 3 DESC`,
     [periods.map((p) => p.key), periods.map((p) => p.start), periods.map((p) => p.end)],
   );
   const trendLines = periods
     .filter((p) => trend.some((t) => t.key === p.key))
     .map((p) => `${monthLabel(p.key)}: ` + trend.filter((t) => t.key === p.key).map((t) => `${t.name} ${kr(t.amount)}`).join(', '));
   const merchants = await query<{ merchant: string; amount: number; n: number }>(
-    `SELECT merchant, sum(-amount_sek) AS amount, count(*)::int AS n FROM tx_view
-      WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY merchant ORDER BY amount DESC LIMIT 20`,
+    `SELECT merchant, sum(-net_sek) AS amount, count(*) FILTER (WHERE net_sek <> 0)::int AS n FROM tx_view
+      WHERE kind = 'expense' AND date >= $1 AND date < $2 GROUP BY merchant HAVING sum(-net_sek) > 0 ORDER BY amount DESC LIMIT 20`,
     [periods[3].start, to],
   );
-  const recent = await query<{ date: string; merchant: string; amount: number; category: string | null; bank: string; channel: string }>(
-    `SELECT date, merchant, amount_sek AS amount, category_name AS category, bank, channel FROM tx_view
+  const recent = await query<{ date: string; merchant: string; amount: number; net: number; category: string | null; bank: string; channel: string }>(
+    `SELECT date, merchant, amount_sek AS amount, net_sek AS net, category_name AS category, bank, channel FROM tx_view
       WHERE kind <> 'transfer' AND date < $1 ORDER BY date DESC, id DESC LIMIT 30`,
     [to],
   );
@@ -293,7 +297,10 @@ export async function askMessages(question: string, month: string | undefined, h
     trendLines.length ? `== Spending by category per month ==\n${trendLines.join('\n')}` : '',
     `== Top places, last 3 months ==\n${merchants.map((m) => `${m.merchant}: ${kr(m.amount)} (${m.n}×)`).join('\n')}`,
     `== Most recent transactions (newest first) ==\n${recent
-      .map((r) => `${shortDate(r.date)} ${r.merchant} ${kr(r.amount)} [${r.category ?? 'Uncategorized'}, ${BANK_NAMES[r.bank] ?? r.bank}${r.channel === 'swish' ? ', Swish' : ''}]`)
+      .map((r) => {
+        const paidBack = Math.abs(r.amount - r.net) >= 0.5 ? `, counts as ${kr(r.net)} after paybacks` : '';
+        return `${shortDate(r.date)} ${r.merchant} ${kr(r.amount)} [${r.category ?? 'Uncategorized'}, ${BANK_NAMES[r.bank] ?? r.bank}${r.channel === 'swish' ? ', Swish' : ''}${paidBack}]`;
+      })
       .join('\n')}`,
   ]
     .filter(Boolean)
@@ -311,6 +318,7 @@ export async function askMessages(question: string, month: string | undefined, h
       content:
         "You are a helpful assistant inside the user's self-hosted budgeting app. Answer using ONLY the data below. " +
         'Amounts are Swedish kronor (kr); negative amounts are money spent. Transfers between the user\'s own accounts are already excluded. ' +
+        'When friends paid the user back for a purchase (a Swish linked to it), spending only counts the user\'s own share. ' +
         'If the data does not contain the answer, say so briefly. Keep answers short: at most 6 sentences or a short bulleted list. ' +
         'Copy numbers exactly as written; do not add up numbers yourself unless asked. ' +
         '"Food" means Groceries plus Restaurants & takeaway; "Swish" covers both Swish & friends (sent) and Swish received.\n\n' +

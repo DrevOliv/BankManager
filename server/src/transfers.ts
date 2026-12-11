@@ -40,7 +40,9 @@ export async function matchTransfers(db: Db): Promise<number> {
     `SELECT id, account_id, date, amount, currency, description, channel
        FROM transactions
       WHERE transfer_peer_id IS NULL AND category_source <> 'user' AND amount <> 0
-        AND (category_id IS NULL OR category_id NOT IN (SELECT id FROM categories WHERE kind = 'savings'))`,
+        AND (category_id IS NULL OR category_id NOT IN (SELECT id FROM categories WHERE kind = 'savings'))
+        -- Money you linked as a friend's payback isn't a transfer between your own accounts.
+        AND id NOT IN (SELECT expense_id FROM paybacks UNION ALL SELECT incoming_id FROM paybacks)`,
     [],
     db,
   );

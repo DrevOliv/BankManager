@@ -102,10 +102,11 @@ export async function seed(): Promise<void> {
   if (done) return;
   await tx(async (c) => {
     for (const [i, [name, kind, icon, color, key]] of CATEGORIES.entries()) {
+      // Swish from friends is money in, but not income: you choose what counts as income.
       await c.query(
-        `INSERT INTO categories (name, kind, icon, color, system_key, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-        [name, kind, icon, color, key, i * 10],
+        `INSERT INTO categories (name, kind, icon, color, system_key, sort_order, counts_as_income)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+        [name, kind, icon, color, key, i * 10, key !== 'swish_in'],
       );
     }
     const cats = await query<{ id: number; system_key: string }>('SELECT id, system_key FROM categories', [], c);

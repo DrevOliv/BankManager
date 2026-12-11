@@ -13,6 +13,8 @@ export interface Category {
   icon: string;
   color: string;
   system_key: string | null;
+  /** Money in only: whether it counts as income (salary yes, Swish from friends no). */
+  counts_as_income: boolean;
   count: number;
   rule_count: number;
 }
@@ -44,6 +46,62 @@ export interface Transaction {
   peer_bank: string | null;
   peer_account_name: string | null;
   peer_merchant: string | null;
+  /** What it counts as after paybacks, in SEK: −300 for a 600 kr dinner a friend paid half of. */
+  net_sek: number;
+  counts_as_income: boolean;
+  paybacks: PaybackLink[];
+}
+
+/** A link between a purchase and money a friend sent back for it, seen from one side. */
+export interface PaybackLink {
+  id: number;
+  amount: number;
+  transactionId: number;
+  merchant: string;
+  date: string;
+}
+
+/** A transaction as the split dialog and page show it. */
+export interface PaybackTx {
+  id: number;
+  date: string;
+  merchant: string;
+  description: string;
+  amount: number;
+  currency: string;
+  amount_sek: number;
+  net_sek: number;
+  kind: Kind;
+  counts_as_income: boolean;
+  bank: string;
+  channel: string;
+  status: 'booked' | 'pending';
+  category_name: string | null;
+  category_icon: string | null;
+  category_color: string | null;
+}
+
+export interface PaybackCandidate extends PaybackTx {
+  remaining: number;
+  /** Looks like one person's share of a purchase split this many ways. */
+  ways: number | null;
+  suggested: boolean;
+}
+
+export interface PaybackDetails {
+  transaction: PaybackTx & { remaining: number; side: 'expense' | 'incoming' | null };
+  links: { id: number; amount: number; transaction: PaybackTx }[];
+  candidates: PaybackCandidate[];
+}
+
+export interface PaybackMonth {
+  month: string;
+  period: { start: string; end: string };
+  spent: number;
+  paidBack: number;
+  open: (PaybackTx & { remaining: number; suggestion: PaybackCandidate | null })[];
+  openAmount: number;
+  splits: { expense: PaybackTx; paidBack: number; share: number; paybacks: { id: number; amount: number; incoming: PaybackTx }[] }[];
 }
 
 export interface TransactionList {
@@ -78,12 +136,18 @@ export interface CategoryAmount {
   amount: number;
   count: number;
   previous: number;
+  countsAsIncome?: boolean;
 }
 
 export interface Totals {
+  /** After paybacks: only your own share of split purchases. */
   spent: number;
+  /** Money in from categories you count as income. */
   income: number;
+  /** Other money in, e.g. Swish from friends not linked to a purchase. */
+  otherIncome: number;
   saved: number;
+  paidBack: number;
   count: number;
 }
 

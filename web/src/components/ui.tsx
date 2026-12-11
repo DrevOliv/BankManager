@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleCheck, Clock, LoaderCircle, TriangleAlert, X, ArrowLeftRight } from 'lucide-react';
+import { CircleCheck, Clock, HandCoins, LoaderCircle, TriangleAlert, X, ArrowLeftRight } from 'lucide-react';
 import { BANKS } from '../lib/format';
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -182,6 +182,16 @@ export function TransferBadge({ peerBank }: { peerBank: string | null }) {
   return (
     <span className="inline-flex h-[18px] items-center gap-1 rounded-md bg-surface-2 px-1.5 text-[11px] font-semibold text-ink-2" title="Matched transfer between your accounts">
       <ArrowLeftRight size={10} strokeWidth={2.5} /> {peerBank ? `↔ ${BANKS[peerBank]?.label ?? peerBank}` : 'Transfer'}
+    </span>
+  );
+}
+
+/** A purchase friends paid back, or a Swish linked to the purchase it pays for. */
+export function PaybackBadge({ label }: { label: string }) {
+  return (
+    <span className="inline-flex h-[18px] max-w-56 items-center gap-1 rounded-md bg-accent-wash px-1.5 text-[11px] font-semibold text-accent-ink" title={label}>
+      <HandCoins size={10} strokeWidth={2.5} className="shrink-0" />
+      <span className="truncate">{label}</span>
     </span>
   );
 }
